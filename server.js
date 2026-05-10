@@ -5,6 +5,8 @@ import path from "path";
 import fs from "fs";
 import { fileURLToPath } from "url";
 import { PDFLoader } from "@langchain/community/document_loaders/fs/pdf";
+import { CSVLoader } from "@langchain/community/document_loaders/fs/csv";
+import { TextLoader } from "langchain/document_loaders/fs/text";
 import { QdrantVectorStore } from "@langchain/qdrant";
 import { GoogleGenerativeAI } from "@google/generative-ai";
 import { v4 as uuidv4 } from "uuid";
@@ -13,8 +15,8 @@ const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const app = express();
 const PORT = process.env.PORT || 3000;
 
-const uploadsDir = path.join(__dirname, "uploads");
-if (!fs.existsSync(uploadsDir)) fs.mkdirSync(uploadsDir);
+const uploadsDir = path.join(process.env.VERCEL ? "/tmp" : __dirname, "uploads");
+if (!fs.existsSync(uploadsDir)) fs.mkdirSync(uploadsDir, { recursive: true });
 
 const upload = multer({ dest: uploadsDir });
 
@@ -68,7 +70,15 @@ app.post("/api/upload", upload.single("file"), async (req, res) => {
     const collectionName = `doc-${uuidv4()}`;
     const filePath = req.file.path;
 
-    const loader = new PDFLoader(filePath);
+    const ext = path.extname(req.file.originalname).toLowerCase();
+    let loader;
+    if (ext === ".pdf") loader = new PDFLoader(filePath);
+    else if (ext === ".csv") loader = new CSVLoader(filePath);
+    else if (ext === ".txt") loader = new TextLoader(filePath);
+    else {
+      fs.unlinkSync(filePath);
+      return res.status(400).json({ error: "Unsupported file type. Upload PDF, TXT, or CSV." });
+    }
     const docs = await loader.load();
 
     await QdrantVectorStore.fromDocuments(docs, embeddings, {
@@ -139,6 +149,10 @@ User Question: ${query}`;
   }
 });
 
-app.listen(PORT, () => {
-  console.log(`Server running on http://localhost:${PORT}`);
-});
+if (!process.env.VERCEL) {
+  app.listen(PORT, () => {
+    console.log(`Server running on http://localhost:${PORT}`);
+  });
+}
+
+export default app;
